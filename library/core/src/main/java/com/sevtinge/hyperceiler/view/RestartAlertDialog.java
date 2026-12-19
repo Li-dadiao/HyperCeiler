@@ -20,13 +20,16 @@ package com.sevtinge.hyperceiler.view;
 
 import static com.sevtinge.hyperceiler.common.utils.ShellUtils.checkRootPermission;
 
+import android.app.Activity;
 import android.content.Context;
 import android.content.res.Resources;
 
 import com.sevtinge.hyperceiler.core.R;
 import com.sevtinge.hyperceiler.libhook.utils.hookapi.tool.AppsTool;
 import com.sevtinge.hyperceiler.utils.DialogHelper;
+import com.sevtinge.hyperceiler.utils.ThreadUtils;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
@@ -53,18 +56,42 @@ public class RestartAlertDialog extends AlertDialog {
         view.setOnCheckedListener(sparseBooleanArray -> {
             dismiss();
             int size = sparseBooleanArray.size();
-            if (checkRootPermission() != 0) {
-                DialogHelper.showAlertDialog(context, false, true);
-                return;
-            }
+            List<String> selectedPackages = new ArrayList<>();
             for (int i = 0; i < size; i++) {
                 if (sparseBooleanArray.get(i)) {
-                    // ShellUtils.execCommand("pkill -l 9 -f " + mAppPackageNameList.get(i), true, false);
-                    // String test = "XX";
-                    String packageGet = mAppPackageNameList.get(i);
-                    AppsTool.killApps(packageGet);
+                    selectedPackages.add(mAppPackageNameList.get(i));
                 }
             }
+            if (selectedPackages.isEmpty()) {
+                return;
+            }
+            ThreadUtils.postOnBackgroundThread(() -> {
+                if (checkRootPermission() != 0) {
+                    ThreadUtils.postOnMainThread(() -> {
+                        if (context instanceof Activity activity
+                            && (activity.isFinishing() || activity.isDestroyed())) {
+                            return;
+                        }
+                        DialogHelper.showNoRootPermissionDialog(context);
+                    });
+                    return;
+                }
+                boolean allKilled = true;
+                for (String pkg : selectedPackages) {
+                    if (!AppsTool.killApps(pkg)) {
+                        allKilled = false;
+                    }
+                }
+                if (!allKilled) {
+                    ThreadUtils.postOnMainThread(() -> {
+                        if (context instanceof Activity activity
+                            && (activity.isFinishing() || activity.isDestroyed())) {
+                            return;
+                        }
+                        DialogHelper.showAlertDialog(context, false, true);
+                    });
+                }
+            });
         });
         return view;
     }

@@ -47,14 +47,13 @@ import android.widget.TextView;
 import com.sevtinge.hyperceiler.common.log.AndroidLog;
 import com.sevtinge.hyperceiler.common.log.XposedLog;
 import com.sevtinge.hyperceiler.common.utils.PrefsBridge;
+import com.sevtinge.hyperceiler.common.utils.ShellUtils;
 import com.sevtinge.hyperceiler.common.utils.api.ProjectApi;
-import com.sevtinge.hyperceiler.common.utils.shell.ShellInit;
 import com.sevtinge.hyperceiler.libhook.R;
 import com.sevtinge.hyperceiler.libhook.base.PackageTarget;
 import com.sevtinge.hyperceiler.libhook.utils.api.ContextUtils;
 import com.sevtinge.hyperceiler.libhook.utils.hookapi.blur.MiBlurUtils;
 
-import java.util.ArrayList;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
@@ -347,71 +346,61 @@ public class AppsTool {
         return killApps(packageNames, 15);
     }
 
+    private static String shellQuote(String value) {
+        return "'" + value.replace("'", "'\"'\"'") + "'";
+    }
+
     public static boolean killApps(String[] packageNames, int signal) {
         if (packageNames == null || packageNames.length == 0) {
             AndroidLog.e(TAG, "packageNames is null or empty");
             return false;
         }
         boolean hasSuccess = false;
-        for (String pkg : packageNames) {
-            if (pkg == null || pkg.trim().isEmpty()) {
+        for (String rawPkg : packageNames) {
+            if (rawPkg == null || rawPkg.trim().isEmpty()) {
                 AndroidLog.e(TAG, "packageName item is null or empty");
                 continue;
             }
-            boolean shellResult;
+            String pkg = rawPkg.trim();
+            String script = "PKG=" + shellQuote(pkg) + "\n"
+                + "pids=\"\"\n"
+                + "for p in $(ps -A -o PID,ARGS=CMD | while read -r pid cmd _; do\n"
+                + "  case \"$pid\" in ''|*[!0-9]*) continue ;; esac\n"
+                + "  case \"$cmd\" in \"$PKG\"|\"$PKG\":*|\"$PKG\".*) echo \"$pid\" ;; esac\n"
+                + "done); do\n"
+                + "  pids=\"$pids $p\"\n"
+                + "done\n"
+                + "if [ -z \"$pids\" ]; then\n"
+                + "  echo \"No Find Pid!\"\n"
+                + "  exit 2\n"
+                + "fi\n"
+                + "killed=0\n"
+                + "for i in $pids; do\n"
+                + "  if kill -s " + signal + " \"$i\" 2>/dev/null; then\n"
+                + "    killed=1\n"
+                + "  fi\n"
+                + "done\n"
+                + "if [ \"$killed\" -eq 0 ]; then\n"
+                + "  echo \"No Permission!\"\n"
+                + "  exit 3\n"
+                + "fi\n"
+                + "exit 0\n";
+            ShellUtils.CommandResult res;
             try {
-                shellResult =
-                    ShellInit.getShell().add("pid=$(pgrep -f \"" + pkg + "\" | grep -v $$)")
-                        .add("if [[ $pid == \"\" ]]; then")
-                        .add(" pids=\"\"")
-                        .add(" pid=$(ps -A -o PID,ARGS=CMD | grep \"" + pkg + "\" | grep -v \"grep\")")
-                        .add("  for i in $pid; do")
-                        .add("   if [[ $(echo $i | grep '[0-9]' 2>/dev/null) != \"\" ]]; then")
-                        .add("    if [[ $pids == \"\" ]]; then")
-                        .add("      pids=$i")
-                        .add("    else")
-                        .add("      pids=\"$pids $i\"")
-                        .add("    fi")
-                        .add("   fi")
-                        .add("  done")
-                        .add("fi")
-                        .add("if [[ $pids != \"\" ]]; then")
-                        .add(" pid=$pids")
-                        .add("fi")
-                        .add("killed=0")
-                        .add("if [[ $pid != \"\" ]]; then")
-                        .add(" for i in $pid; do")
-                        .add("  kill -s " + signal + " $i &>/dev/null")
-                        .add("  if [[ $? -eq 0 ]]; then killed=1; fi")
-                        .add(" done")
-                        .add(" if [[ $killed -eq 0 ]]; then echo \"No Permission!\"; fi")
-                        .add("else")
-                        .add(" echo \"No Find Pid!\"")
-                        .add("fi").over().sync().isResult();
+                res = ShellUtils.execRootCommand(script);
             } catch (Exception e) {
                 AndroidLog.e(TAG, "Exception: " + e.getMessage() + " package: " + pkg);
                 continue;
             }
-            ArrayList<String> outPut = ShellInit.getShell().getOutPut();
-            ArrayList<String> error = ShellInit.getShell().getError();
-            if (shellResult) {
-                if (outPut != null && !outPut.isEmpty()) {
-                    String firstLine = outPut.getFirst();
-                    if ("No Find Pid!".equals(firstLine)) {
-                        AndroidLog.w(TAG, "Didn't find a pid that can kill: " + pkg);
-                    } else if ("No Permission!".equals(firstLine)) {
-                        AndroidLog.w(TAG, "No permission to kill process: " + pkg);
-                    } else {
-                        hasSuccess = true;
-                    }
-                } else {
-                    hasSuccess = true;
-                }
+            String output = res.successMsg == null ? "" : res.successMsg.trim();
+            if (res.result == 0) {
+                hasSuccess = true;
+            } else if (res.result == 2 || output.contains("No Find Pid!")) {
+                AndroidLog.w(TAG, "Didn't find a pid that can kill: " + pkg);
+            } else if (res.result == 3 || output.contains("No Permission!")) {
+                AndroidLog.w(TAG, "No permission to kill process: " + pkg + " detail: " + output);
             } else {
-                AndroidLog.e(TAG, "Shell failed, errorMsg: " + error + " package: " + pkg);
-            }
-            if (error != null && !error.isEmpty()) {
-                AndroidLog.e(TAG, "Shell error output: " + error + " package: " + pkg);
+                AndroidLog.e(TAG, "Shell failed (code=" + res.result + "), output: " + output + " package: " + pkg);
             }
         }
         return hasSuccess;
