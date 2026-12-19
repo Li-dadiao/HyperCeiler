@@ -5980,14 +5980,15 @@ extern "C" void hc_layout_apply_now(uint64_t config, uintptr_t caller) {
     apply_knob_fields();
 }
 
-void await_grid_first_render(bool requested) {
+void await_first_render(bool requested) {
     if (!requested) return;
     // The loader must be able to acquire g_loader_priming while Dart is being
     // mapped. Holding that lease in locate()/animation discovery used to turn
-    // the synchronous loader callback into a no-op, then install row hooks only
-    // after GridInfo had cached the stock count. Wait only on this worker and
-    // BEFORE acquiring the lease; no loader, property or render thread waits.
-    // Retain the ordinary recovery path if this image has no loader callback.
+    // the synchronous loader callback into a no-op, then install grid/scale
+    // hooks only after the first layout had already cached stock dimensions.
+    // Wait only on this worker and BEFORE acquiring the lease; no loader,
+    // property or render thread waits. Retain the ordinary recovery path if
+    // this image has no loader callback.
     for (unsigned attempt = 0; attempt < 60
             && !g_first_render_finished.load(std::memory_order_acquire); ++attempt)
         wait_layout_pass(100);
@@ -6054,8 +6055,11 @@ void *worker(void *) {
             "layout config unavailable; leaving launcher unmodified");
         return attempt_finished();
     }
-    await_grid_first_render(queried && (config.grid_enabled || config.tweaks.hotseat_unlimited
-        || config.knobs[6].enabled || config.knobs[7].enabled));
+    const bool scale_first_render = config.tweaks.icon_scale_enabled
+        || std::any_of(config.object_scales.begin(), config.object_scales.end(),
+            [](const auto &scale) { return scale.enabled; });
+    await_first_render(queried && (config.grid_enabled || config.tweaks.hotseat_unlimited
+        || config.knobs[6].enabled || config.knobs[7].enabled || scale_first_render));
     // General discovery belongs to this worker. The loader's first-use pass
     // precedes it and uses the same lease without competing with a cold scan.
     // The same lease covers pending cleanup and worker bank setup.
