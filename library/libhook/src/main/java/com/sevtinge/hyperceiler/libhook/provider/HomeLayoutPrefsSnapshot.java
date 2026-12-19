@@ -251,7 +251,7 @@ public final class HomeLayoutPrefsSnapshot {
             for(String kind:new String[]{"medium_folder_horizontal","medium_folder_vertical"}) {
                 String key="home_layout_"+kind+"_scale";
                 Object percent=values.get("prefs_key_"+key);
-                extras.putInt(key,percent instanceof Integer number?Math.max(60,Math.min(140,number)):100);
+                extras.putInt(key,percent instanceof Integer number?Math.max(60,Math.min(170,number)):100);
                 extras.putInt(key+"_enable",Boolean.TRUE.equals(values.get("prefs_key_"+key+"_enable"))?1:0);
             }
             if (values.get("prefs_key_" + TITLE_COLOR_OVERRIDE_KEY) instanceof Boolean enabled)
