@@ -610,7 +610,7 @@ public final class HomeLayoutNativeEndpointOS4 {
             for(String kind:new String[]{"medium_folder_horizontal","medium_folder_vertical"}) {
                 String key="home_layout_"+kind+"_scale";
                 int enabled=extras.getInt(key+"_enable",0),percent=extras.getInt(key,100);
-                if((enabled==0||enabled==1)&&percent>=60&&percent<=140) {
+                if((enabled==0||enabled==1)&&percent>=60&&percent<=170) {
                     values.put(key+"_enable",enabled);values.put(key,percent);
                 }
             }
@@ -1392,7 +1392,7 @@ public final class HomeLayoutNativeEndpointOS4 {
     private static boolean validObjectScales(int[] values) {
         if (values == null || values.length != 6 && values.length != 10) return false;
         for (int i = 0; i < values.length; i += 2)
-            if (values[i] < 0 || values[i] > 1 || values[i + 1] < 60 || values[i + 1] > 140) return false;
+            if (values[i] < 0 || values[i] > 1 || values[i + 1] < 60 || values[i + 1] > 170) return false;
         return true;
     }
     private static int[] readObjectScales(java.util.Map<String, Object> values) {
@@ -1401,7 +1401,7 @@ public final class HomeLayoutNativeEndpointOS4 {
         for (int i = 0; i < kinds.length; ++i) {
             final String key = "home_layout_" + kinds[i] + "_scale";
             result[i * 2] = readBoolean(values, key + "_enable", false) ? 1 : 0;
-            result[i * 2 + 1] = Math.max(60, Math.min(140, readInt(values, key, 100)));
+            result[i * 2 + 1] = Math.max(60, Math.min(170, readInt(values, key, 100)));
         }
         return result;
     }
@@ -1475,14 +1475,14 @@ public final class HomeLayoutNativeEndpointOS4 {
      * packing is the launcher's own: a one-bit flag selects between two exponent forms, and the low
      * nibble carries the mantissa bits.
      *
-     * <p>Note that only 80 codes are legal, and inside the settings page's 60..140 window they
-     * collapse to just 19 distinct footprints - 62.5, 65.625, 68.75, 71.875, 75, ... on a 3.125
+     * <p>Note that only 80 codes are legal, and inside the settings page's 60..170 window they
+     * collapse to just 24 distinct footprints - 62.5, 65.625, 68.75, 71.875, 75, ... on a 3.125
      * step up to 100 and a 6.25 step above it (the exponent boundary). The slider was narrowed to a
      * 1% step so the value can be <i>set</i> at that granularity, but the launcher quantises it back
      * to the code: several adjacent percentages resolve to the same code and therefore render
      * identically. Do not "fix" a reported "it does not change" by widening the step again - the
      * quantisation is the launcher's, not the page's. Anything that wants a visible per-detent
-     * change has to snap the slider to one of these 19 values instead.
+     * change has to snap the slider to one of these 24 values instead.
      */
     private static int iconScaleCodeFor(int percent) {
         final double wanted = percent / 100.0d;

@@ -29,7 +29,7 @@ import android.content.DialogInterface;
 import android.view.View;
 
 import com.sevtinge.hyperceiler.common.utils.PrefsBridge;
-import com.sevtinge.hyperceiler.common.utils.shell.ShellInit;
+import com.sevtinge.hyperceiler.common.utils.ShellUtils;
 import com.sevtinge.hyperceiler.core.R;
 import com.sevtinge.hyperceiler.libhook.utils.hookapi.tool.AppsTool;
 import com.sevtinge.hyperceiler.view.RestartAlertDialog;
@@ -145,7 +145,8 @@ public class DialogHelper {
      * 因此必须同时清理，否则只清属性仍会一直被判定为安全模式。
      */
     private static void clearSafeModeState() {
-        ShellInit.getShell().run("setprop persist.service.hyperceiler.crash.report \"\"").sync();
+        ThreadUtils.postOnBackgroundThread(() ->
+            ShellUtils.execRootCommand("setprop persist.service.hyperceiler.crash.report \"\""));
         PrefsBridge.removeByApp("prefs_key_system_ui_safe_mode_enable");
         PrefsBridge.removeByApp("prefs_key_home_safe_mode_enable");
         PrefsBridge.removeByApp("prefs_key_system_settings_safe_mode_enable");
@@ -217,7 +218,7 @@ public class DialogHelper {
                     boolean success = false;
                     try {
                         if (checkRootPermission() == 0) {
-                            success = ShellInit.getShell().run("setprop ctl.restart zygote").sync().isResult();
+                            success = ShellUtils.execRootCommand("setprop ctl.restart zygote").result == 0;
                         }
                     } catch (RuntimeException ignored) { /* Report command failure on the UI thread. */ }
                     if (!success) ThreadUtils.postOnMainThread(() -> {
@@ -254,23 +255,35 @@ public class DialogHelper {
     }
 
     public static void doRestart(Context context, String[] packageName, boolean isRestartSystem) {
-        boolean result;
-        boolean pid = true;
-
-        if (isRestartSystem) {
-            result = ShellInit.getShell().run("reboot").sync().isResult();
-        } else {
-            if (checkRootPermission() != 0) {
+        ThreadUtils.postOnBackgroundThread(() -> {
+            boolean hasRoot = checkRootPermission() == 0;
+            boolean result;
+            boolean pid = true;
+            if (!hasRoot) {
                 result = false;
+            } else if (isRestartSystem) {
+                result = ShellUtils.execRootCommand("reboot").result == 0;
             } else {
                 result = AppsTool.killApps(packageName);
                 pid = result;
             }
-        }
 
-        if (!result) {
-            showAlertDialog(context, isRestartSystem, pid);
-        }
+            if (!result) {
+                final boolean noRoot = !hasRoot;
+                final boolean finalPid = pid;
+                ThreadUtils.postOnMainThread(() -> {
+                    if (context instanceof Activity activity
+                        && (activity.isFinishing() || activity.isDestroyed())) {
+                        return;
+                    }
+                    if (noRoot) {
+                        showNoRootPermissionDialog(context);
+                    } else {
+                        showAlertDialog(context, isRestartSystem, finalPid);
+                    }
+                });
+            }
+        });
     }
 
     public static void showAlertDialog(Context context, boolean isRestartSystem, boolean pid) {

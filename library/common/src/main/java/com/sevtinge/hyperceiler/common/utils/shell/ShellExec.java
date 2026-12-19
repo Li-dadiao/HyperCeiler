@@ -30,8 +30,10 @@ public class ShellExec {
     private boolean init;
     private boolean destroy;
     private boolean appending = false;
-    private boolean isFilter = false;
-    private boolean noRoot = false;
+    private static final long SYNC_TIMEOUT_MS = 15_000L;
+    private volatile boolean isFilter = false;
+    private volatile boolean noRoot = false;
+    private boolean commandDone = false;
     protected int setResult = -1;
     private int count = 1;
 
@@ -142,16 +144,25 @@ public class ShellExec {
     }
 
     public synchronized ShellExec sync() {
-        if (!init) return this;
-        if (noRoot) return this;
+        if (!init || noRoot || !result) return this;
         if (destroy) throw new RuntimeException("This shell has been destroyed!");
         if (appending) {
             throw new RuntimeException("Shell is in append mode!");
         }
-        try {
-            this.wait();
-        } catch (InterruptedException e) {
-            AndroidLog.e(TAG, "Failed to sync shell!", e);
+        long deadline = System.currentTimeMillis() + SYNC_TIMEOUT_MS;
+        while (!commandDone && !destroy && !noRoot) {
+            long remaining = deadline - System.currentTimeMillis();
+            if (remaining <= 0) {
+                AndroidLog.w(TAG, "Shell sync timed out after " + SYNC_TIMEOUT_MS + "ms");
+                break;
+            }
+            try {
+                this.wait(remaining);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                AndroidLog.e(TAG, "Failed to sync shell!", e);
+                break;
+            }
         }
         return this;
     }
@@ -169,15 +180,14 @@ public class ShellExec {
     }
 
     protected synchronized void cancelSync() {
-        try {
-            this.notify();
-        } catch (IllegalMonitorStateException ignored) {
-        }
+        commandDone = true;
+        this.notifyAll();
         close();
     }
 
     private void clear() {
         setResult = -1;
+        commandDone = false;
         outPut.clear();
         error.clear();
     }
@@ -275,9 +285,9 @@ public class ShellExec {
                 AndroidLog.e(TAG, "Failed while checking shell status!", e);
             }
             if (result) {
-                try {
-                    shellExec.notify();
-                } catch (IllegalMonitorStateException e) {
+                synchronized (shellExec) {
+                    shellExec.commandDone = true;
+                    shellExec.notifyAll();
                 }
                 if (!shellExec.isDestroy()) {
                     if (mIResult != null) mIResult.error("No Root!");
@@ -329,6 +339,13 @@ public class ShellExec {
                 AndroidLog.e(TAG, "Error reading stdd-output stream data!", e);
             } catch (NumberFormatException f) {
                 AndroidLog.e(TAG, "Failed to get the return value in the stdout stream!", f);
+            } finally {
+                synchronized (shellExec) {
+                    if (shellExec.isFilter) {
+                        shellExec.commandDone = true;
+                        shellExec.notifyAll();
+                    }
+                }
             }
         }
     }
@@ -393,14 +410,12 @@ public class ShellExec {
                                     Integer.parseInt(result));
                                 if (finish) mIResult.readOutput("Finish!!", true);
                             }
-                            shellExec.setResult = Integer.parseInt(result);
                             synchronized (shellExec) {
-                                try {
-                                    shellExec.notify();
-                                } catch (IllegalMonitorStateException ignored) {
-                                }
+                                shellExec.setResult = Integer.parseInt(result);
+                                shellExec.commandDone = true;
+                                shellExec.isFilter = false;
+                                shellExec.notifyAll();
                             }
-                            shellExec.isFilter = false;
                             return true;
                         }
                     }
